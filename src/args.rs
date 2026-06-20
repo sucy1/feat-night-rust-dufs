@@ -84,7 +84,7 @@ pub fn build_cli() -> Command {
 				.hide_env(true)
                 .short('a')
                 .long("auth")
-                .help("Add auth roles, e.g. user:pass@/dir1:rw,/dir2")
+                .help("Add auth roles, e.g. user:pass or user:pass@/dir1:rw,/dir2")
                 .action(ArgAction::Append)
                 .value_name("rules"),
         )

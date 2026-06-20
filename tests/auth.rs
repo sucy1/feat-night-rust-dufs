@@ -405,3 +405,152 @@ fn token_auth(#[with(&["-a", "user:pass@/"])] server: TestServer) -> Result<(), 
     assert_eq!(resp.status(), 200);
     Ok(())
 }
+
+#[rstest]
+fn simple_auth_no_credentials(
+    #[with(&["--auth", "user:pass", "-A"])] server: TestServer,
+) -> Result<(), Error> {
+    let resp = reqwest::blocking::get(server.url())?;
+    assert_eq!(resp.status(), 401);
+    let values: Vec<&str> = resp
+        .headers()
+        .get_all("www-authenticate")
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .collect();
+    assert!(values[0].starts_with("Digest"));
+    assert!(values[1].starts_with("Basic"));
+
+    let url = format!("{}file1", server.url());
+    let resp = fetch!(b"PUT", &url).body(b"abc".to_vec()).send()?;
+    assert_eq!(resp.status(), 401);
+    Ok(())
+}
+
+#[rstest]
+fn simple_auth_wrong_credentials(
+    #[with(&["--auth", "user:pass", "-A"])] server: TestServer,
+) -> Result<(), Error> {
+    let resp = fetch!(b"GET", server.url())
+        .basic_auth("user", Some("wrong"))
+        .send()?;
+    assert_eq!(resp.status(), 401);
+    let resp = fetch!(b"GET", server.url())
+        .basic_auth("wrong", Some("pass"))
+        .send()?;
+    assert_eq!(resp.status(), 401);
+    Ok(())
+}
+
+#[rstest]
+#[case(server(&["--auth", "user:pass", "-A"]), "user", "pass")]
+#[case(server(&["--auth", "admin:secret123", "-A"]), "admin", "secret123")]
+fn simple_auth_success_basic(
+    #[case] server: TestServer,
+    #[case] user: &str,
+    #[case] pass: &str,
+) -> Result<(), Error> {
+    let url = format!("{}index.html", server.url());
+    let resp = fetch!(b"GET", &url)
+        .basic_auth(user, Some(pass))
+        .send()?;
+    assert_eq!(resp.status(), 200);
+
+    let url = format!("{}file1", server.url());
+    let resp = fetch!(b"PUT", &url)
+        .body(b"hello".to_vec())
+        .basic_auth(user, Some(pass))
+        .send()?;
+    assert_eq!(resp.status(), 201);
+
+    let resp = fetch!(b"GET", &url)
+        .basic_auth(user, Some(pass))
+        .send()?;
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.text()?, "hello");
+    Ok(())
+}
+
+#[rstest]
+#[case(server(&["--auth", "user:pass", "-A"]), "user", "pass")]
+fn simple_auth_success_digest(
+    #[case] server: TestServer,
+    #[case] user: &str,
+    #[case] pass: &str,
+) -> Result<(), Error> {
+    let url = format!("{}index.html", server.url());
+    let resp = send_with_digest_auth(fetch!(b"GET", &url), user, pass)?;
+    assert_eq!(resp.status(), 200);
+
+    let url = format!("{}file2", server.url());
+    let resp = send_with_digest_auth(
+        fetch!(b"PUT", &url).body(b"world".to_vec()),
+        user,
+        pass,
+    )?;
+    assert_eq!(resp.status(), 201);
+    Ok(())
+}
+
+#[rstest]
+fn simple_auth_multi_user(
+    #[with(&["--auth", "user1:pass1", "--auth", "user2:pass2", "-A"])] server: TestServer,
+) -> Result<(), Error> {
+    let url = format!("{}index.html", server.url());
+
+    let resp = fetch!(b"GET", &url)
+        .basic_auth("user1", Some("pass1"))
+        .send()?;
+    assert_eq!(resp.status(), 200);
+
+    let resp = fetch!(b"GET", &url)
+        .basic_auth("user2", Some("pass2"))
+        .send()?;
+    assert_eq!(resp.status(), 200);
+
+    let resp = fetch!(b"GET", &url)
+        .basic_auth("user1", Some("pass2"))
+        .send()?;
+    assert_eq!(resp.status(), 401);
+
+    let resp = fetch!(b"GET", &url)
+        .basic_auth("user3", Some("pass3"))
+        .send()?;
+    assert_eq!(resp.status(), 401);
+    Ok(())
+}
+
+#[rstest]
+fn simple_auth_multi_user_pipe(
+    #[with(&["--auth", "user1:pass1|user2:pass2", "-A"])] server: TestServer,
+) -> Result<(), Error> {
+    let url = format!("{}index.html", server.url());
+
+    let resp = fetch!(b"GET", &url)
+        .basic_auth("user1", Some("pass1"))
+        .send()?;
+    assert_eq!(resp.status(), 200);
+
+    let resp = fetch!(b"GET", &url)
+        .basic_auth("user2", Some("pass2"))
+        .send()?;
+    assert_eq!(resp.status(), 200);
+    Ok(())
+}
+
+#[rstest]
+fn simple_auth_mixed_formats(
+    #[with(&["--auth", "user1:pass1", "--auth", "user2:pass2@/dir1:rw", "-A"])] server: TestServer,
+) -> Result<(), Error> {
+    let resp = fetch!(b"GET", server.url())
+        .basic_auth("user1", Some("pass1"))
+        .send()?;
+    assert_eq!(resp.status(), 200);
+
+    let url = format!("{}dir1/", server.url());
+    let resp = fetch!(b"GET", &url)
+        .basic_auth("user2", Some("pass2"))
+        .send()?;
+    assert_eq!(resp.status(), 200);
+    Ok(())
+}

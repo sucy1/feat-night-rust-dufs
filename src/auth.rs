@@ -621,8 +621,10 @@ fn create_nonce() -> Result<String> {
 }
 
 fn split_account_paths(s: &str) -> Option<(&str, &str)> {
-    let i = s.find("@/")?;
-    Some((&s[0..i], &s[i + 1..]))
+    match s.find("@/") {
+        Some(i) => Some((&s[0..i], &s[i + 1..])),
+        None => Some((s, "/:rw")),
+    }
 }
 
 fn split_rules(rules: &[&str]) -> Vec<String> {
@@ -639,8 +641,14 @@ fn split_rules(rules: &[&str]) -> Vec<String> {
                 rules_list.push(concated_part_tmp);
                 continue;
             }
+            let is_simple_rule = !rule.contains("@/");
+            if is_simple_rule && !concated_part.is_empty() && concated_part.contains(':') {
+                let mut concated_part_tmp = String::new();
+                std::mem::swap(&mut concated_part_tmp, &mut concated_part);
+                rules_list.push(concated_part_tmp);
+            }
             concated_part.push_str(part);
-            if i < parts.len() - 1 {
+            if !is_simple_rule && i < parts.len() - 1 {
                 concated_part.push('|');
             }
         }
@@ -670,6 +678,14 @@ mod tests {
             split_account_paths("user:pass@1@/:rw"),
             Some(("user:pass@1", "/:rw"))
         );
+        assert_eq!(
+            split_account_paths("user:pass"),
+            Some(("user:pass", "/:rw"))
+        );
+        assert_eq!(
+            split_account_paths("admin:secret123"),
+            Some(("admin:secret123", "/:rw"))
+        );
     }
 
     #[test]
@@ -686,6 +702,11 @@ mod tests {
             split_rules(&["user1:pa|ss1@/:rw|@/"]),
             ["user1:pa|ss1@/:rw", "@/"]
         );
+        assert_eq!(
+            split_rules(&["user1:pass1|user2:pass2"]),
+            ["user1:pass1", "user2:pass2"]
+        );
+        assert_eq!(split_rules(&["user:pass"]), ["user:pass"]);
     }
 
     #[test]
@@ -749,5 +770,20 @@ mod tests {
             paths.find("dir2/dir23//dir231/file"),
             Some(AccessPaths::new(AccessPerm::ReadWrite))
         );
+    }
+
+    #[test]
+    fn test_access_control_simple_format() {
+        let ac = AccessControl::new(&["user:pass"]).unwrap();
+        assert!(ac.has_users());
+        assert!(!ac.empty);
+
+        let ac = AccessControl::new(&["user1:pass1", "user2:pass2"]).unwrap();
+        assert!(ac.has_users());
+        assert_eq!(ac.users.len(), 2);
+
+        let ac = AccessControl::new(&["user1:pass1|user2:pass2"]).unwrap();
+        assert!(ac.has_users());
+        assert_eq!(ac.users.len(), 2);
     }
 }
